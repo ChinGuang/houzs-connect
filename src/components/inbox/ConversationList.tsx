@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition, type ComponentProps, type MouseEvent } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { initials, listTime, previewText, shortDay, tint } from "@/lib/format";
@@ -10,7 +10,7 @@ import { IconClose, IconSearch } from "@/components/icons";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { useShell } from "@/components/shell/ShellProvider";
 import { SlaTimer, isOverdue } from "./SlaTimer";
-import { fetchConversations, searchConversations } from "@/app/(app)/inbox/actions";
+import { fetchConversations, openConversationInScope, searchConversations } from "@/app/(app)/inbox/actions";
 import { NewConversation } from "./NewConversation";
 
 export type ConversationListItem = {
@@ -141,6 +141,30 @@ function subscribeSearch(l: () => void) {
   return () => searchListeners.delete(l);
 }
 
+/** The All / Unread / Dept / Overdue tab, kept like the search so opening another
+ *  company's chat (which re-renders the whole shell) does not reset it. */
+const TAB_KEY = "hc_inbox_tab";
+const TABS: readonly Tab[] = ["all", "unread", "dept", "sla"];
+const tabListeners = new Set<() => void>();
+function readTab(): Tab {
+  try {
+    const v = sessionStorage.getItem(TAB_KEY);
+    return TABS.find((t) => t === v) ?? "all";
+  } catch {
+    return "all";
+  }
+}
+function writeTab(v: Tab) {
+  try {
+    sessionStorage.setItem(TAB_KEY, v);
+  } catch {}
+  tabListeners.forEach((l) => l());
+}
+function subscribeTab(l: () => void) {
+  tabListeners.add(l);
+  return () => tabListeners.delete(l);
+}
+
 function activeFilterCount(f: Filters) {
   return (
     Number(f.starred) +
@@ -190,7 +214,8 @@ export function ConversationList({
   const tagParam = search.get("tag");
   const qs = search.toString();
 
-  const [tab, setTab] = useState<Tab>("all");
+  const tab = useSyncExternalStore(subscribeTab, readTab, () => "all" as Tab);
+  const setTab = writeTab;
   const [dept, setDept] = useState<string | null>(null);
   const q = useSyncExternalStore(subscribeSearch, readSearch, () => "");
   const setQ = writeSearch;
@@ -595,13 +620,22 @@ function OriginChip({ label, full }: { label: string; full: string | null | unde
 }
 
 /**
- * The row's link. Another company's thread is a plain <a>: opening it switches
- * the session cookie, and a full navigation is what makes the whole shell — top
- * bar, menu, counts — re-render as that company. A client <Link> would keep the
- * old company's layout on screen until the next refresh.
+ * The row's link. Another company's thread switches the session cookie first:
+ * a plain click runs openConversationInScope, whose redirect re-renders the whole
+ * shell as that company without a full page load. The href (/inbox/open/[id])
+ * stays for a new tab or a click before the page has hydrated.
  */
-function RowLink({ hard, ...props }: { hard: boolean } & ComponentProps<"a"> & { href: string }) {
-  return hard ? <a {...props} /> : <Link {...props} />;
+function RowLink({ switchTo, ...props }: { switchTo: string | null } & ComponentProps<"a"> & { href: string }) {
+  const [, startTransition] = useTransition();
+  if (!switchTo) return <Link {...props} />;
+  const href = props.href;
+  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    const q = href.indexOf("?");
+    startTransition(() => openConversationInScope(switchTo, q >= 0 ? href.slice(q) : ""));
+  };
+  return <a {...props} onClick={onClick} />;
 }
 
 function Row({
@@ -639,7 +673,7 @@ function Row({
     const tag1 = c.tags[0];
     return (
       <RowLink
-        hard={!!c.foreign}
+        switchTo={c.foreign ? c.id : null}
         href={href}
         aria-current={active ? "page" : undefined}
         className={`relative flex gap-2.5 border-b border-[var(--color-border-subtle)] px-3.5 py-2 transition-colors ${bg}`}
@@ -676,7 +710,7 @@ function Row({
 
   return (
     <RowLink
-      hard={!!c.foreign}
+      switchTo={c.foreign ? c.id : null}
       href={href}
       aria-current={active ? "page" : undefined}
       className={`relative flex gap-2.5 border-b border-[var(--color-border-subtle)] px-3.5 py-[11px] transition-colors ${bg}`}

@@ -15,6 +15,39 @@ import { photoSrcs } from "@/lib/member-photo";
 import { attrs, displayName, mediaCaption } from "@/lib/format";
 import { enrollContactInDrip } from "@/lib/drip";
 import { logActivity } from "@/lib/activity";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { SESSION_COOKIE, SESSION_COOKIE_OPTIONS, signSession } from "@/lib/erp-auth";
+
+/**
+ * Open another company's conversation from the unified inbox without a full
+ * page load: the same checks as /inbox/open/[id], then the session is re-signed
+ * in that company and the server-action redirect re-renders the whole shell
+ * (top bar, menu, counts) as that company.
+ */
+export async function openConversationInScope(conversationId: string, search: string): Promise<void> {
+  const me = await getCurrentMember();
+  if (!me) redirect("/login");
+  const db = getDb();
+  const convo = await db.query.conversation.findFirst({
+    where: eq(conversation.id, conversationId),
+    columns: { id: true },
+    with: { contact: { columns: { companyId: true } } },
+  });
+  if (!convo) redirect("/inbox");
+
+  const qs = search.startsWith("?") ? search : "";
+  const target = `/inbox/${convo.id}${qs}`;
+  if (convo.contact.companyId === me.companyId) redirect(target);
+
+  const scope = (await getInboxScopes()).find((s) => s.companyId === convo.contact.companyId);
+  const secret = getCloudflareContext().env.SESSION_SECRET;
+  if (!scope || !secret) redirect("/inbox");
+
+  (await cookies()).set(SESSION_COOKIE, await signSession(scope.memberId, secret), SESSION_COOKIE_OPTIONS);
+  redirect(target);
+}
 
 /**
  * A signed-in member, and the conversation must be in THEIR company.
