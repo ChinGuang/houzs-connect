@@ -401,24 +401,24 @@ export function ConversationList({
   // shows as open and every other row click is ignored. Otherwise a slow switch
   // to A could finish after a later click on B and pull the person back to A,
   // signed into A's company.
-  const [isCompanySwitching, startSwitch] = useTransition();
-  const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [isCompanySwitching, startCompanySwitch] = useTransition();
+  const [switchingToId, setSwitchingToId] = useState<string | null>(null);
   // isCompanySwitching only flips on the next render; the ref closes the gap for a
   // second click landing before it.
-  const switchingRef = useRef(false);
+  const companySwitchLockRef = useRef(false);
   useEffect(() => {
-    if (!isCompanySwitching) switchingRef.current = false;
+    if (!isCompanySwitching) companySwitchLockRef.current = false;
   }, [isCompanySwitching]);
-  const pendingId = isCompanySwitching ? switchingId : null;
+  const pendingId = isCompanySwitching ? switchingToId : null;
   const openInOtherCompany = (id: string, href: string) => {
-    if (switchingRef.current) return;
-    switchingRef.current = true;
+    if (companySwitchLockRef.current) return;
+    companySwitchLockRef.current = true;
     // Pin the department the Dept tab is showing before `me` becomes the other
     // company's member row, whose department would otherwise take over.
     if (deptPick && deptPick !== dept) writeDept(deptPick);
-    setSwitchingId(id);
+    setSwitchingToId(id);
     const at = href.indexOf("?");
-    startSwitch(async () => {
+    startCompanySwitch(async () => {
       try {
         await openConversationInScope(id, at >= 0 ? href.slice(at) : "");
       } catch (err) {
