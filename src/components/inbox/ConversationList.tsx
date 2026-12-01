@@ -401,15 +401,15 @@ export function ConversationList({
   // shows as open and every other row click is ignored. Otherwise a slow switch
   // to A could finish after a later click on B and pull the person back to A,
   // signed into A's company.
-  const [switchPending, startSwitch] = useTransition();
+  const [isCompanySwitching, startSwitch] = useTransition();
   const [switchingId, setSwitchingId] = useState<string | null>(null);
-  // isPending only flips on the next render; the ref closes the gap for a
+  // isCompanySwitching only flips on the next render; the ref closes the gap for a
   // second click landing before it.
   const switchingRef = useRef(false);
   useEffect(() => {
-    if (!switchPending) switchingRef.current = false;
-  }, [switchPending]);
-  const pendingId = switchPending ? switchingId : null;
+    if (!isCompanySwitching) switchingRef.current = false;
+  }, [isCompanySwitching]);
+  const pendingId = isCompanySwitching ? switchingId : null;
   const openInOtherCompany = (id: string, href: string) => {
     if (switchingRef.current) return;
     switchingRef.current = true;
