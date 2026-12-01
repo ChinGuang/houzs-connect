@@ -105,8 +105,6 @@ type ConvoRow = Awaited<ReturnType<typeof convoQuery>>[number];
 
 /** Where the rail's rows come from, for labelling them. */
 interface RailContext {
-  /** The signed-in company; a row of any other company is `foreign`. */
-  homeCompanyId: string;
   /** companyId → short label, only when the rail spans several companies. */
   labels: Map<string, string> | null;
 }
@@ -169,25 +167,22 @@ async function toListItems(db: DB, page: ConvoRow[], ctx: RailContext): Promise<
       lastType: latest?.type ?? null,
       botActive: botActive.has(c.contactId),
       companyLabel: ctx.labels?.get(c.channel.companyId) ?? null,
-      foreign: c.channel.companyId !== ctx.homeCompanyId,
+      companyId: c.channel.companyId,
       channelPhone: c.channel.phone,
     };
   });
 }
-
-type Me = NonNullable<Awaited<ReturnType<typeof getCurrentMember>>>;
 
 /**
  * The member's conversation scope: every company in their inbox group they hold
  * a row in (lib/inbox-group.ts), each with that row's role visibility. A company
  * in no group is just its own company — the scope this used to be.
  */
-async function conversationScope(db: DB, me: Me): Promise<{ where: SQL | undefined; ctx: RailContext }> {
+async function conversationScope(db: DB): Promise<{ where: SQL | undefined; ctx: RailContext }> {
   const scopes: InboxScope[] = await getInboxScopes();
   return {
     where: await unifiedConversationWhere(db, scopes),
     ctx: {
-      homeCompanyId: me.companyId,
       labels: scopes.length > 1 ? new Map(scopes.map((s) => [s.companyId, scopeLabel(s)])) : null,
     },
   };
@@ -226,7 +221,7 @@ export async function fetchConversations(
   // One row over the page size answers "is there anything older" without a
   // second COUNT. Fresh (db/fresh.ts): the rail refreshes every few seconds, so
   // a cached page would sit a minute behind.
-  const scope = await conversationScope(db, me);
+  const scope = await conversationScope(db);
   const rows = await convoQuery(db, and(scope.where, bypassReadCache()), { limit: PAGE_SIZE + 1, offset: off });
 
   const hasMore = rows.length > PAGE_SIZE;
@@ -272,7 +267,7 @@ export async function searchConversations(
     sql`exists (select 1 from connect.message m where m.conversation_id = ${conversation.id} and m.body ilike ${like})`
   );
 
-  const scope = await conversationScope(db, me);
+  const scope = await conversationScope(db);
   const rows = await convoQuery(db, and(scope.where, match, bypassReadCache()), { limit: SEARCH_LIMIT + 1 });
   const truncated = rows.length > SEARCH_LIMIT;
   const page = truncated ? rows.slice(0, SEARCH_LIMIT) : rows;

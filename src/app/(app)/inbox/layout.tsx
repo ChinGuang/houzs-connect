@@ -38,6 +38,8 @@ async function ConversationRail() {
       hasMore={hasMore}
       // In a unified inbox the person is a different member row in each company.
       me={{ id: me.id, departmentId: me.departmentId, memberIds: scopes.map((s) => s.memberId) }}
+      // Rows are told "another company" against this at render time.
+      homeCompanyId={me.companyId}
       showOrigin={channels.length > 1}
     />
   );
