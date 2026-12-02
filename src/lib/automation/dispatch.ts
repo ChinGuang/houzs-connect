@@ -15,6 +15,8 @@ import { attrs } from "@/lib/format";
 import { ensureAutomationRunColumns } from "@/db/ensure-automation-run";
 import { removeRepliedEnrollments } from "@/lib/drip";
 import { startRun, resumeRun, supersedeRuns } from "./engine";
+import { pinOrderAttrs } from "./order-pin";
+import { flowTrace } from "./trace";
 import {
   DATE_PROPOSAL_AUTOMATIONS,
   DELIVERY_DATE_HISTORY_KEY,
@@ -202,17 +204,41 @@ export async function handleErpWebhook(payload: ErpWebhookPayload) {
     : undefined;
   const sentByMemberId = sender?.id ?? null;
 
+  // The order THIS send is about, pinned on each run it starts: the contact's
+  // ref_1 / refs_all / amount are overwritten by the next ERP webhook for this
+  // phone (another order's send, the half-hourly contact sync), and the run must
+  // keep answering for the order its opener named (order-pin.ts).
+  const pinned = pinOrderAttrs(payload.attributes);
+
+  // One line per ERP write to Cloudflare's logs (trace.ts): what the contact's
+  // order fields were and what they are now. A sync that swaps ref_1 under a
+  // waiting run shows here as ref_before != ref. A write that starts no flow
+  // and leaves ref_1 alone (the half-hourly sync, nearly every time) is not
+  // logged: it is most of the volume and says nothing.
+  const incomingRef = payload.attributes?.ref_1;
+  const quietSync = automations.length === 0 && (incomingRef == null || incomingRef === prevAttrs.ref_1);
+  if (!quietSync) flowTrace("erp_webhook", {
+    phone,
+    automation: payload.automation ?? "order_event",
+    starts: automations.map((a) => a.name).join(", "),
+    ref_before: prevAttrs.ref_1,
+    ref: payload.attributes?.ref_1,
+    refs: payload.attributes?.refs_all,
+    amount: payload.attributes?.amount,
+    order_total: payload.attributes?.order_total,
+  });
+
   const runs: string[] = [];
   for (const a of webhookAutomations) {
     await supersedeRuns(a.id, contact.id, "new ERP send");
-    const run = await startRun(a.id, contact.id, { sentByMemberId });
+    const run = await startRun(a.id, contact.id, { sentByMemberId, pinned });
     if (run) runs.push(run.id);
   }
   // ACTION_CALLBACK: pass the matched callback id so a multi-entry flow starts
   // from the trigger node configured for exactly this callback.
   for (const a of callbackAutomations) {
     await supersedeRuns(a.id, contact.id, "new ERP send");
-    const run = await startRun(a.id, contact.id, { callbackId: callbackKey ?? undefined, sentByMemberId });
+    const run = await startRun(a.id, contact.id, { callbackId: callbackKey ?? undefined, sentByMemberId, pinned });
     if (run) runs.push(run.id);
   }
 
