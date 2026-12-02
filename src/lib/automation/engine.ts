@@ -19,6 +19,7 @@ import { dueAt } from "./time";
 import { callRestApi, type RestBindings, type RestSecrets } from "./rest";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { applyParams, cleanParam, interpolate } from "./vars";
+import { readPinned, withPinned, type PinnedAttrs } from "./order-pin";
 import { attrs } from "@/lib/format";
 import { getOrCreateConversation, sendOutbound } from "@/lib/whatsapp/transport";
 import { approvedTemplateBody } from "@/lib/whatsapp/templates";
@@ -138,6 +139,9 @@ interface RunCtx {
   /** Staff member who started this run from the ERP ("Send Now"), so a failed
    *  bot send alerts them (HC-0232). Null for every other trigger. */
   sentByMemberId: string | null;
+  /** The order fields of the ERP send that started this run (order-pin.ts),
+   *  read in place of the contact's live ones. Empty for every other trigger. */
+  pinned: PinnedAttrs;
 }
 
 /** Append ONE entry to the run's log in Postgres — one statement, not a read
@@ -162,9 +166,12 @@ async function execNode(
   const varCtx = {
     full_name: ctx.contactName,
     phone: ctx.contactPhone,
-    attributes: (
-      await db.query.contact.findFirst({ where: eq(contactTable.id, ctx.contactId) })
-    )?.attributes,
+    // Live contact attributes, with the order this run was sent for laid over
+    // them: the contact's ref_1 / amount may by now describe another order.
+    attributes: withPinned(
+      (await db.query.contact.findFirst({ where: eq(contactTable.id, ctx.contactId) }))?.attributes,
+      ctx.pinned
+    ),
     run_id: ctx.runId,
   };
 
@@ -469,7 +476,8 @@ async function execNode(
       const canJump = target !== "" && target !== ctx.automationId && ctx.jumpDepth < MAX_JUMP_DEPTH;
       await logStep(ctx.runId, { node: node.id, type: node.type, target, jumped: canJump });
       if (canJump) {
-        await startRun(target, ctx.contactId, undefined, ctx.jumpDepth + 1);
+        // The target carries on the same send, so it answers for the same order.
+        await startRun(target, ctx.contactId, { pinned: ctx.pinned }, ctx.jumpDepth + 1);
         return { next: undefined };
       }
       return { next: nextNodeId(ctx.graph, node.id) };
@@ -527,6 +535,7 @@ async function advance(ctx: RunCtx, startNodeId: string | undefined) {
             waitingFor: res.pause,
             saveTo: node.data?.saveTo ?? null,
             sentByMemberId: ctx.sentByMemberId,
+            pinned: ctx.pinned,
           },
         })
         .where(eq(automationRun.id, ctx.runId));
@@ -566,6 +575,7 @@ async function buildCtx(runId: string, jumpDepth = 0): Promise<RunCtx | null> {
     contactPhone: contact.phone,
     jumpDepth,
     sentByMemberId: (run.context as { sentByMemberId?: string | null } | null)?.sentByMemberId ?? null,
+    pinned: readPinned(run.context),
   };
 }
 
@@ -635,7 +645,7 @@ export async function supersedeRuns(
 export async function startRun(
   automationId: string,
   contactId: string,
-  entry?: { callbackId?: string; tag?: string; sentByMemberId?: string | null },
+  entry?: { callbackId?: string; tag?: string; sentByMemberId?: string | null; pinned?: PinnedAttrs },
   jumpDepth = 0
 ) {
   const db = getDb();
@@ -650,7 +660,13 @@ export async function startRun(
 
   const [run] = await db
     .insert(automationRun)
-    .values({ automationId, contactId, status: "running", log: [], context: { sentByMemberId: entry?.sentByMemberId ?? null } })
+    .values({
+      automationId,
+      contactId,
+      status: "running",
+      log: [],
+      context: { sentByMemberId: entry?.sentByMemberId ?? null, pinned: entry?.pinned ?? {} },
+    })
     .returning();
   const ctx = await buildCtx(run.id, jumpDepth);
   if (!ctx) return run;
