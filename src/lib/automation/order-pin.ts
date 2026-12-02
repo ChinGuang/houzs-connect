@@ -17,23 +17,21 @@
  * deliberately not here: a pinned copy would hide the customer's own answer.
  */
 
+// Only what a flow reads AFTER it has waited for the customer. A field read
+// only when the opener is sent (order_total, company_code, delivery_date_N, …)
+// cannot go stale and is not here. Add a field when a step after a wait starts
+// reading it.
 const PINNED_KEYS = new Set([
-  "refs_all",
-  "order_total",
-  "amount",
-  "order_amount",
-  "orders_json",
-  "company_code",
-  "callback_url",
-  "company_signature",
-  "bank_block",
-  "disposal_block",
-  "assr_no",
-  "assr_leg",
-  "service_job",
+  "refs_all", // every ERP callback
+  "amount", // balance check + balance message
+  "bank_block", // balance message
+  "callback_url", // every ERP callback
+  "company_signature", // disposal fee message
+  "disposal_block", // disposal fee message
+  "assr_leg", // service arrangement callback
 ]);
-// ref_1.. / ref_no_1.. / delivery_date_1.. / brand_1.. — the per-order lines.
-const PINNED_LINE = /^(ref|ref_no|delivery_date|brand)_\d+$/;
+// ref_1, ref_2, … — the order numbers the callbacks and confirmations name.
+const PINNED_LINE = /^ref_\d+$/;
 
 export type PinnedAttrs = Record<string, string>;
 
